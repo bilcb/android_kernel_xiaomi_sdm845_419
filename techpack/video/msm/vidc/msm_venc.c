@@ -2525,15 +2525,6 @@ int msm_venc_set_request_keyframe(struct msm_vidc_inst *inst)
 	}
 	hdev = inst->core->device;
 
-	/*
-	 * HFI_PROPERTY_CONFIG_VENC_REQUEST_SYNC_FRAME is not supported
-	 * by the venus 4.x/5.x (AR50) firmware; sending it makes the
-	 * firmware return SESSION_ERROR and kill the session.
-	 */
-	if (inst->core->platform_data->vpu_ver == VPU_VERSION_AR50) {
-		return 0;
-	}
-
 	s_vpr_h(inst->sid, "%s\n", __func__);
 	rc = call_hfi_op(hdev, session_set_property, inst->session,
 		HFI_PROPERTY_CONFIG_VENC_REQUEST_SYNC_FRAME, NULL, 0);
@@ -2678,6 +2669,15 @@ set_vbv_delay:
 	inst->clk_data.is_legacy_cbr = is_legacy_cbr;
 	hrd_buf_size.vbv_hrd_buf_size = buf_size;
 	s_vpr_h(inst->sid, "%s: %d\n", __func__, hrd_buf_size.vbv_hrd_buf_size);
+	/*
+	 * venus 4.x/5.x (AR50) has no CONFIG_VENC_VBV_HRD_BUF_SIZE; its
+	 * CONFIG_VENC table skips 0x00c and 0x00d. The value here is a CBR+
+	 * VBV delay in ms, which AR50 reads as a buffer size in bits, starving
+	 * rate control until QP pins high.
+	 */
+	if (inst->core->platform_data->vpu_ver == VPU_VERSION_AR50) {
+		return 0;
+	}
 	rc = call_hfi_op(hdev, session_set_property,
 		(void *)inst->session,
 		HFI_PROPERTY_CONFIG_VENC_VBV_HRD_BUF_SIZE,
@@ -3975,6 +3975,16 @@ int msm_venc_set_dynamic_flip(struct msm_vidc_inst *inst)
 		return rc;
 	}
 
+	/*
+	 * venus 4.x/5.x (AR50) has no dynamic flip support at all. Bail out
+	 * before requesting an IDR: the request is only a side effect of
+	 * setting up flip, and issuing it this early in the session makes
+	 * the firmware return SESSION_ERROR.
+	 */
+	if (inst->core->platform_data->vpu_ver == VPU_VERSION_AR50) {
+		return 0;
+	}
+
 	/* Require IDR frame first */
 	s_vpr_h(inst->sid, "Set dynamic IDR frame\n");
 	rc = msm_venc_set_request_keyframe(inst);
@@ -3985,14 +3995,6 @@ int msm_venc_set_dynamic_flip(struct msm_vidc_inst *inst)
 
 	dynamic_flip = v4l2_to_hfi_flip(inst);
 	s_vpr_h(inst->sid, "Dynamic flip = %d\n", dynamic_flip);
-	/*
-	 * HFI_PROPERTY_CONFIG_VPE_FLIP is not supported
-	 * by the venus 4.x/5.x (AR50) firmware; sending it makes the
-	 * firmware return SESSION_ERROR and kill the session.
-	 */
-	if (inst->core->platform_data->vpu_ver == VPU_VERSION_AR50) {
-		return 0;
-	}
 	rc = call_hfi_op(hdev, session_set_property,
 				(void *)inst->session,
 				HFI_PROPERTY_CONFIG_VPE_FLIP,
