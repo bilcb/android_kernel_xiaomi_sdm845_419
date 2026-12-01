@@ -1532,9 +1532,31 @@ int msm_vdec_set_properties(struct msm_vidc_inst *inst)
 	rc = msm_vdec_set_output_stream_mode(inst);
 	if (rc)
 		goto exit;
-	rc = msm_vdec_set_output_buffer_counts(inst);
-	if (rc)
-		goto exit;
+
+	/*
+	 * AR50 firmware keeps the decoder in "waiting for session continue"
+	 * after a seq-changed-insufficient event and asserts in
+	 * vdec_set_buffer_count_actual() (video_decoder_utils.c:2740) if
+	 * BUFFER_COUNT_ACTUAL reaches it before the SESSION_CONTINUE. The
+	 * assertion takes the whole core down (SYS_ERROR) instead of failing
+	 * the session, which leaves the client without a hardware decoder.
+	 *
+	 * The count programmed at stream-on is still valid for the new
+	 * sequence (the firmware re-derived its own requirements from it), so
+	 * skip the redundant update while reconfiguration is pending.
+	 *
+	 * Only AR50 is affected; every other VPU keeps the unconditional
+	 * update it has always done.
+	 */
+	if (inst->core->platform_data->vpu_ver != VPU_VERSION_AR50 ||
+	    !inst->in_reconfig) {
+		rc = msm_vdec_set_output_buffer_counts(inst);
+		if (rc)
+			goto exit;
+	} else {
+		s_vpr_h(inst->sid,
+			"skip output buffer count in reconfig, waiting for continue\n");
+	}
 
 exit:
 	if (rc)
