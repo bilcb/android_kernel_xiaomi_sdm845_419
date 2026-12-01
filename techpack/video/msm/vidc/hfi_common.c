@@ -3279,6 +3279,7 @@ static int __response_handler(struct venus_hfi_device *device)
 		int rc = 0;
 
 		rc = hfi_process_msg_packet(device->device_id,
+			device->res->vpu_ver,
 			(struct vidc_hal_msg_pkt_hdr *)raw_packet, info);
 		if (rc) {
 			d_vpr_e("Corrupt/unknown packet found, discarding\n");

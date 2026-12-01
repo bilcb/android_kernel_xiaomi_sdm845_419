@@ -159,6 +159,13 @@ struct hfi_extradata_header {
 	(HFI_PROPERTY_PARAM_VDEC_OX_START + 0x00D)
 #define HFI_PROPERTY_PARAM_VDEC_DPB_COUNTS \
 	(HFI_PROPERTY_PARAM_VDEC_OX_START + 0x00E)
+/*
+ * AR50 firmware reports the DPB/reference counts of a sequence change
+ * through the common VDEC property range, not through the OX range used
+ * by the newer cores.
+ */
+#define HFI_PROPERTY_PARAM_VDEC_DPB_COUNTS_AR50 \
+	(HFI_PROPERTY_PARAM_VDEC_COMMON_START + 0x00B)
 #define HFI_PROPERTY_PARAM_VDEC_TIMESTAMP_EXTRADATA			\
 	(HFI_PROPERTY_PARAM_VDEC_OX_START + 0x013)
 #define HFI_PROPERTY_PARAM_VDEC_INTERLACE_VIDEO_EXTRADATA	\
@@ -836,7 +843,8 @@ struct msm_vidc_fw {
 	void *cookie;
 };
 
-int hfi_process_msg_packet(u32 device_id, struct vidc_hal_msg_pkt_hdr *msg_hdr,
+int hfi_process_msg_packet(u32 device_id, u32 vpu_ver,
+		struct vidc_hal_msg_pkt_hdr *msg_hdr,
 		struct msm_vidc_cb_info *info);
 
 #endif

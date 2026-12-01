@@ -99,7 +99,7 @@ static inline int validate_pkt_size(u32 rem_size, u32 msg_size)
 	return true;
 }
 
-static int hfi_process_sess_evt_seq_changed(u32 device_id,
+static int hfi_process_sess_evt_seq_changed(u32 device_id, u32 vpu_ver,
 		struct hfi_msg_event_notify_packet *pkt,
 		struct msm_vidc_cb_info *info)
 {
@@ -110,6 +110,8 @@ static int hfi_process_sess_evt_seq_changed(u32 device_id,
 	struct hfi_bit_depth *pixel_depth;
 	struct hfi_pic_struct *pic_struct;
 	struct hfi_dpb_counts *dpb_counts;
+	struct hfi_buffer_requirements *buf_req;
+	u32 buf_req_min_cnt = 0;
 	u32 rem_size,entropy_mode = 0;
 	u8 *data_ptr;
 	int prop_id;
@@ -262,10 +264,50 @@ static int hfi_process_sess_evt_seq_changed(u32 device_id,
 					hfi_buffer_requirements)))
 					return -E2BIG;
 				data_ptr = data_ptr + sizeof(u32);
+				/*
+				 * AR50 firmware leaves buffer_type unset here,
+				 * so keep the highest minimum count it asks
+				 * for. Other VPUs are not affected by this.
+				 */
+				if (vpu_ver == VPU_VERSION_AR50) {
+					buf_req = (struct hfi_buffer_requirements *)
+							data_ptr;
+					if (buf_req->buffer_count_min >
+					    buf_req_min_cnt)
+						buf_req_min_cnt =
+						buf_req->buffer_count_min;
+				}
 				data_ptr +=
 					sizeof(struct hfi_buffer_requirements);
 				rem_size -=
 					sizeof(struct hfi_buffer_requirements);
+				break;
+			/*
+			 * AR50 firmware echoes the uncompressed format select
+			 * property in the sequence change event. Not advancing
+			 * data_ptr for it desynchronises the property list and
+			 * every following property (size, colour space, buffer
+			 * requirements) is then read from the wrong offset.
+			 *
+			 * Only AR50 does this; on every other VPU keep the
+			 * previous behaviour of logging it as unsupported and
+			 * leaving the offset alone.
+			 */
+			case HFI_PROPERTY_PARAM_UNCOMPRESSED_FORMAT_SELECT:
+				if (vpu_ver != VPU_VERSION_AR50) {
+					s_vpr_e(sid,
+						"%s: cmd: %#x not supported\n",
+						__func__, prop_id);
+					break;
+				}
+				if (!validate_pkt_size(rem_size, sizeof(struct
+					hfi_uncompressed_format_select)))
+					return -E2BIG;
+				data_ptr = data_ptr + sizeof(u32);
+				data_ptr +=
+					sizeof(struct hfi_uncompressed_format_select);
+				rem_size -=
+					sizeof(struct hfi_uncompressed_format_select);
 				break;
 			case HFI_INDEX_EXTRADATA_INPUT_CROP:
 				if (!validate_pkt_size(rem_size, sizeof(struct
@@ -305,6 +347,51 @@ static int hfi_process_sess_evt_seq_changed(u32 device_id,
 					sizeof(struct hfi_dpb_counts);
 				rem_size -= sizeof(struct hfi_dpb_counts);
 				break;
+			/*
+			 * AR50 firmware reports the DPB counts through the
+			 * common VDEC property range and omits the trailing
+			 * fw_min_cnt word. Firmware needs the sequence's DPB
+			 * plus three buffers; reporting 0 here makes the
+			 * driver program count_min = 0, after which the
+			 * firmware hits BUFFERCOUNT_TOOSMALL / Err_Fatal on
+			 * the first frame of the new sequence.
+			 *
+			 * Only AR50 emits this id; on every other VPU keep the
+			 * previous behaviour of logging it as unsupported.
+			 */
+			case HFI_PROPERTY_PARAM_VDEC_DPB_COUNTS_AR50:
+				if (vpu_ver != VPU_VERSION_AR50) {
+					s_vpr_e(sid,
+						"%s: cmd: %#x not supported\n",
+						__func__, prop_id);
+					break;
+				}
+				if (!validate_pkt_size(rem_size, (sizeof(struct
+					hfi_dpb_counts) - sizeof(u32))))
+					return -E2BIG;
+				data_ptr = data_ptr + sizeof(u32);
+				dpb_counts = (struct hfi_dpb_counts *) data_ptr;
+				event_notify.max_dpb_count =
+					dpb_counts->max_dpb_count;
+				event_notify.max_ref_frames =
+					dpb_counts->max_ref_frames;
+				event_notify.max_dec_buffering =
+					dpb_counts->max_dec_buffering;
+				event_notify.max_reorder_frames =
+					dpb_counts->max_reorder_frames;
+				event_notify.fw_min_cnt =
+					dpb_counts->max_dpb_count + 3;
+				s_vpr_h(sid,
+					"FW DPB counts: dpb %d ref %d buff %d reorder %d fw_min_cnt %d\n",
+					dpb_counts->max_dpb_count,
+					dpb_counts->max_ref_frames,
+					dpb_counts->max_dec_buffering,
+					dpb_counts->max_reorder_frames,
+					event_notify.fw_min_cnt);
+				data_ptr +=
+					sizeof(struct hfi_dpb_counts);
+				rem_size -= sizeof(struct hfi_dpb_counts);
+				break;
 			default:
 				s_vpr_e(sid, "%s: cmd: %#x not supported\n",
 					__func__, prop_id);
@@ -313,6 +400,14 @@ static int hfi_process_sess_evt_seq_changed(u32 device_id,
 			num_properties_changed--;
 		} while (num_properties_changed > 0);
 	}
+
+	/*
+	 * Older AR50 firmware reports the output count it needs only in the
+	 * buffer requirements, so never go below that.
+	 */
+	if (vpu_ver == VPU_VERSION_AR50 && buf_req_min_cnt >
+			event_notify.fw_min_cnt)
+		event_notify.fw_min_cnt = buf_req_min_cnt;
 
 	info->response_type = HAL_SESSION_EVENT_CHANGE;
 	info->response.event = event_notify;
@@ -401,7 +496,7 @@ static int hfi_process_session_error(u32 device_id,
 	return 0;
 }
 
-static int hfi_process_event_notify(u32 device_id,
+static int hfi_process_event_notify(u32 device_id, u32 vpu_ver,
 		void *_pkt,
 		struct msm_vidc_cb_info *info)
 {
@@ -426,7 +521,8 @@ static int hfi_process_event_notify(u32 device_id,
 
 	case HFI_EVENT_SESSION_SEQUENCE_CHANGED:
 		s_vpr_h(pkt->sid, "HFI_EVENT_SESSION_SEQUENCE_CHANGED\n");
-		return hfi_process_sess_evt_seq_changed(device_id, pkt, info);
+		return hfi_process_sess_evt_seq_changed(device_id, vpu_ver,
+				pkt, info);
 
 	case HFI_EVENT_RELEASE_BUFFER_REFERENCE:
 		s_vpr_l(pkt->sid, "HFI_EVENT_RELEASE_BUFFER_REFERENCE\n");
@@ -1191,7 +1287,8 @@ static int hfi_process_ignore(u32 device_id,
 	return 0;
 }
 
-int hfi_process_msg_packet(u32 device_id, struct vidc_hal_msg_pkt_hdr *msg_hdr,
+int hfi_process_msg_packet(u32 device_id, u32 vpu_ver,
+		struct vidc_hal_msg_pkt_hdr *msg_hdr,
 		struct msm_vidc_cb_info *info)
 {
 	typedef int (*pkt_func_def)(u32, void *, struct msm_vidc_cb_info *info);
@@ -1202,10 +1299,16 @@ int hfi_process_msg_packet(u32 device_id, struct vidc_hal_msg_pkt_hdr *msg_hdr,
 		return -EINVAL;
 	}
 
+	/*
+	 * Event notify is dispatched separately because the AR50 specific
+	 * properties it may carry have to be decoded based on the VPU
+	 * version, which the generic packet handlers do not need.
+	 */
+	if (msg_hdr->packet == HFI_MSG_EVENT_NOTIFY)
+		return hfi_process_event_notify(device_id, vpu_ver,
+				(void *)msg_hdr, info);
+
 	switch (msg_hdr->packet) {
-	case HFI_MSG_EVENT_NOTIFY:
-		pkt_func = (pkt_func_def)hfi_process_event_notify;
-		break;
 	case HFI_MSG_SYS_INIT_DONE:
 		pkt_func = (pkt_func_def)hfi_process_sys_init_done;
 		break;

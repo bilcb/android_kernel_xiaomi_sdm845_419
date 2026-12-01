@@ -1007,7 +1007,19 @@ int msm_vdec_set_color_format(struct msm_vidc_inst *inst)
 			dec_pix_format_constraints,
 			ARRAY_SIZE(dec_pix_format_constraints),
 			inst->clk_data.opb_fourcc, inst->sid);
-	if (fmt_constraint) {
+	/*
+	 * AR50 firmware does not accept
+	 * HFI_PROPERTY_PARAM_UNCOMPRESSED_PLANE_ACTUAL_CONSTRAINTS_INFO, and
+	 * the 512/256 alignment this table advertises also disagrees with
+	 * the 128/32 layout the driver itself derives from
+	 * msm_media_info.h on this target, so skip the property instead of
+	 * handing the firmware a constraint the buffers do not follow.
+	 *
+	 * Kept AR50-only: the table itself is shared with every other VPU,
+	 * which keeps advertising and sending it unchanged.
+	 */
+	if (fmt_constraint &&
+		inst->core->platform_data->vpu_ver != VPU_VERSION_AR50) {
 		rc = msm_comm_set_color_format_constraints(inst,
 				msm_comm_get_hal_output_buffer(inst),
 				fmt_constraint);
