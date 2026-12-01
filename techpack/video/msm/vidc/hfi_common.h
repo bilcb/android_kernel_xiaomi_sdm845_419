@@ -302,6 +302,7 @@ int __prepare_pc(struct venus_hfi_device *device);
 
 /* AR50 specific */
 void __interrupt_init_ar50(struct venus_hfi_device *device, u32 sid);
+void __clock_config_on_enable_ar50(struct venus_hfi_device *device, u32 sid);
 void __setup_ucregion_memory_map_ar50(struct venus_hfi_device *device, u32 sid);
 void __power_off_ar50(struct venus_hfi_device *device);
 int __prepare_pc_ar50(struct venus_hfi_device *device);

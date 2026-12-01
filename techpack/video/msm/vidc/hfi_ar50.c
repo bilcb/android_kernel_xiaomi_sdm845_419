@@ -63,6 +63,14 @@
 
 #define VIDC_WRAPPER_CPU_STATUS_AR50	(VIDC_WRAPPER_BASE_OFFS_AR50 + 0x2014)
 
+/*
+ * Wrapper clock gating. Must be cleared on every power up, otherwise the
+ * wrapper can come out of reset with clock gating enabled for the vcodec
+ * domain while the firmware is still being booted.
+ */
+#define VIDC_WRAPPER_CLOCK_CONFIG_AR50		(VIDC_WRAPPER_BASE_OFFS_AR50 + 0x04)
+#define VIDC_WRAPPER_CPU_CLOCK_CONFIG_AR50	(VIDC_WRAPPER_BASE_OFFS_AR50 + 0x2000)
+
 #define VIDC_CTRL_INIT_AR50			VIDC_CPU_CS_SCIACMD_AR50
 
 #define VIDC_CTRL_STATUS_AR50		VIDC_CPU_CS_SCIACMDARG0_AR50
@@ -86,6 +94,12 @@ void __interrupt_init_ar50(struct venus_hfi_device *device, u32 sid)
 {
 	__write_register(device, VIDC_WRAPPER_INTR_MASK_AR50,
 		VIDC_WRAPPER_INTR_MASK_A2HVCODEC_BMSK_AR50, sid);
+}
+
+void __clock_config_on_enable_ar50(struct venus_hfi_device *device, u32 sid)
+{
+	__write_register(device, VIDC_WRAPPER_CLOCK_CONFIG_AR50, 0, sid);
+	__write_register(device, VIDC_WRAPPER_CPU_CLOCK_CONFIG_AR50, 0, sid);
 }
 
 void __setup_ucregion_memory_map_ar50(struct venus_hfi_device *device, u32 sid)
